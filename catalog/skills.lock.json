@@ -10,5 +10,20 @@
       ]
     }
   ],
-  "schema_version": 1
+  "schema_version": 1,
+  "templates": [
+    {
+      "id": "project-instructions",
+      "files": [
+        {
+          "path": "templates/instructions/AGENTS.md",
+          "sha256": "c0f5280acbb324305df32600a32cca27237f8c17ccae63f0ca98102c3d2458ef"
+        },
+        {
+          "path": "templates/instructions/CLAUDE.md",
+          "sha256": "f3dd956f0962b155deb9e84f108e1f8d1c3a721a40caa0ab60d803b363ddab19"
+        }
+      ]
+    }
+  ]
 }

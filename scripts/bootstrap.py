@@ -4,6 +4,9 @@ import argparse, hashlib, json, os, sys, tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 KIT_ROOT = Path(__file__).resolve().parent.parent
+AGENTS = ("claude-code", "codex", "vscode-copilot")
+TEMPLATE_NAMES = ("AGENTS.md", "CLAUDE.md")
+TEMPLATE_DIR = "templates/instructions"
 class UsageError(Exception): pass
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
@@ -39,6 +42,18 @@ def command_on_path(command: str) -> bool:
                for directory in os.environ.get("PATH", "").split(os.pathsep) if directory for ext in extensions)
 def result(check: str, status: str, detail: str) -> dict[str, str]:
     return {"check": check, "status": status, "detail": detail}
+def template_entries(lockfile: dict[str, Any]) -> dict[str, tuple[Path, str]]:
+    try:
+        groups = [entry for entry in lockfile.get("templates", []) if entry["id"] == "project-instructions"]
+        if len(groups) != 1: raise ValueError("Expected one project-instructions template group.")
+        files = groups[0]["files"]
+        entries = {item["path"]: item["sha256"].lower() for item in files}
+        if len(files) != 2 or set(entries) != {f"{TEMPLATE_DIR}/{n}" for n in TEMPLATE_NAMES}:
+            raise ValueError("Expected both instruction template paths in the lockfile.")
+        return {name: (inside_root(KIT_ROOT, f"{TEMPLATE_DIR}/{name}"), entries[f"{TEMPLATE_DIR}/{name}"])
+                for name in TEMPLATE_NAMES}
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ValueError("Invalid instruction template lock entries.") from exc
 def doctor() -> tuple[dict[str, Any], int]:
     checks: list[dict[str, str]] = []
     required = ["README.md", "AGENTS.md", "CLAUDE.md", "catalog", "profiles", "skills", "adapters", "scripts"]
@@ -87,6 +102,19 @@ def doctor() -> tuple[dict[str, Any], int]:
                 checks.append(result(label, "ok", actual))
             except (KeyError, AttributeError, TypeError, ValueError) as exc:
                 checks.append(result(label, "error", str(exc)))
+    try:
+        templates = template_entries(lockfile)
+    except ValueError as exc:
+        checks.extend(result(f"template_hash:{name}", "error", str(exc)) for name in TEMPLATE_NAMES)
+    else:
+        for name, (source, expected) in templates.items():
+            label = f"template_hash:{TEMPLATE_DIR}/{name}"
+            try:
+                actual = sha256(source)
+                if actual != expected: raise ValueError(f"SHA-256 mismatch: expected {expected}, got {actual}")
+                checks.append(result(label, "ok", actual))
+            except ValueError as exc:
+                checks.append(result(label, "error", str(exc)))
     profile_errors: list[str] = []
     try:
         for path in sorted((KIT_ROOT / "profiles").glob("*.json")):
@@ -111,7 +139,7 @@ def safe_relative(value: str) -> PurePosixPath:
     if path.is_absolute() or ".." in path.parts or "\\" in value:
         raise ValueError(f"Invalid relative path: {value}")
     return path
-def build_plan(target_arg: str, profile_name: str) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+def build_plan(target_arg: str, profile_name: str, agent: str) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     target = Path(target_arg).expanduser().resolve()
     if target.exists() and not target.is_dir():
         raise ValueError(f"Target is not a directory: {target}")
@@ -119,21 +147,27 @@ def build_plan(target_arg: str, profile_name: str) -> tuple[dict[str, Any], list
         raise ValueError(f"Target parent does not exist: {target.parent}")
     if Path(profile_name).name != profile_name or profile_name in (".", ".."):
         raise ValueError(f"Invalid profile name: {profile_name}")
+    agents = list(AGENTS) if agent == "all" else list(dict.fromkeys(part.strip() for part in agent.split(",")))
+    for name in agents:
+        if name not in AGENTS: raise ValueError(f"Unknown agent: {name!r}. Choose {', '.join(AGENTS)} or all.")
     profile_path = KIT_ROOT / "profiles" / f"{profile_name}.json"
     if not profile_path.is_file():
         raise ValueError(f"Unknown profile: {profile_name}")
     profile = load_json(profile_path)
     catalog = load_json(KIT_ROOT / "catalog/skills.json")
     lockfile = load_json(KIT_ROOT / "catalog/skills.lock.json")
-    adapter = load_json(KIT_ROOT / "adapters/claude-code.json")
     by_id = {item["id"]: item for item in catalog["skills"]}
     locked = {item["id"]: item for item in lockfile["skills"]}
-    project = adapter.get("project")
-    if not isinstance(project, dict):
-        raise ValueError("Claude Code project paths are missing from the adapter.")
-    skill_dir, skill_filename = safe_relative(project["skills_dir"]), safe_relative(adapter["skill_file_name"])
-    sources: list[dict[str, Any]] = [{"item": "project-instructions", "source": KIT_ROOT / "AGENTS.md",
-                                      "destination": target / "AGENTS.md", "lock_sha256": None}]
+    layouts = []
+    for name in agents:
+        adapter = load_json(KIT_ROOT / "adapters" / f"{name}.json")
+        project = adapter.get("project")
+        if not isinstance(project, dict) or not isinstance(project.get("skills_dir"), str):
+            raise ValueError(f"Project skills directory is missing from the {name} adapter.")
+        layouts.append(safe_relative(project["skills_dir"]))
+    sources = [{"item": "project-instructions", "source": source, "destination": target / name,
+                "lock_sha256": expected} for name, (source, expected) in template_entries(lockfile).items()
+               if name == "AGENTS.md" or "claude-code" in agents]
     for skill_id in profile.get("skills", []):
         if skill_id not in by_id:
             raise ValueError(f"Profile references unknown skill: {skill_id}")
@@ -151,9 +185,14 @@ def build_plan(target_arg: str, profile_name: str) -> tuple[dict[str, Any], list
                 relative = source.relative_to(skill_root)
             except ValueError as exc:
                 raise ValueError(f"Locked file is outside skill folder: {source}") from exc
-            if relative.name == "SKILL.md": relative = skill_filename
-            destination = target.joinpath(*skill_dir.parts, skill["name"], *relative.parts)
-            sources.append({"item": skill_id, "source": source, "destination": destination, "lock_sha256": item["sha256"].lower()})
+            for skill_dir in layouts:
+                destination = target.joinpath(*skill_dir.parts, skill["name"], *relative.parts)
+                sources.append({"item": skill_id, "source": source, "destination": destination, "lock_sha256": item["sha256"].lower()})
+    unique = {}
+    for item in sources:
+        previous = unique.setdefault(item["destination"], item)
+        if previous != item: raise ValueError(f"Multiple sources for destination: {item['destination']}")
+    sources = list(unique.values())
     entries: list[dict[str, str]] = []
     for item in sources:
         source, destination = item["source"], item["destination"]
@@ -164,11 +203,11 @@ def build_plan(target_arg: str, profile_name: str) -> tuple[dict[str, Any], list
     state = "existing" if target.exists() and any(target.iterdir()) else "empty"
     code = 2 if any(item["status"] == "conflict" for item in entries) else 0
     report = {"command": "plan", "target": str(target), "target_state": state, "profile": profile_name,
-              "instruction_note": "Plans AGENTS.md as the shared source; CLAUDE.md is not copied in phase 3.",
+              "instruction_note": "Plans instruction templates and skills for " + ", ".join(agents) + ".", "agents": agents,
               "files": entries, "exit_code": code}
     return report, sources, code
-def plan(target_arg: str, profile_name: str) -> tuple[dict[str, Any], int]:
-    report, _, code = build_plan(target_arg, profile_name)
+def plan(target_arg: str, profile_name: str, agent: str) -> tuple[dict[str, Any], int]:
+    report, _, code = build_plan(target_arg, profile_name, agent)
     return report, code
 def relpath(path: Path, target: Path) -> str:
     relative = path.relative_to(target)
@@ -224,8 +263,8 @@ def remove_empty_dirs(created: list[str], target: Path) -> list[str]:
         if path.is_dir() and not path.is_symlink() and not any(path.iterdir()): path.rmdir()
         else: kept.append(relative)
     return kept
-def apply_install(target_arg: str, profile: str, confirm: bool) -> tuple[dict[str, Any], int]:
-    report, sources, code = build_plan(target_arg, profile)
+def apply_install(target_arg: str, profile: str, confirm: bool, agent: str) -> tuple[dict[str, Any], int]:
+    report, sources, code = build_plan(target_arg, profile, agent)
     if not confirm: return report, code
     report["command"] = "apply"
     target = Path(report["target"])
@@ -240,10 +279,13 @@ def apply_install(target_arg: str, profile: str, confirm: bool) -> tuple[dict[st
     if state.is_symlink() or state.exists() and not state.is_dir():
         return {"command": "apply", "target": str(target), "profile": profile,
                 "message": "Install state path is not a directory; nothing was written.", "exit_code": 1}, 1
-    for item in sources:
-        if item["lock_sha256"] is not None and sha256(item["source"]) != item["lock_sha256"]:
+    templates = template_entries(load_json(KIT_ROOT / "catalog/skills.lock.json"))
+    locked_sources = list(templates.values()) + [(item["source"], item["lock_sha256"]) for item in sources
+                                               if item["item"] != "project-instructions"]
+    for source, expected in locked_sources:
+        if sha256(source) != expected:
             return {"command": "apply", "target": str(target), "profile": profile,
-                    "message": f"SHA-256 mismatch for {item['source']}; nothing was written.", "exit_code": 1}, 1
+                    "message": f"SHA-256 mismatch for {source}; nothing was written.", "exit_code": 1}, 1
     dirs: list[str] = []; owned: list[dict[str, Any]] = []; original: bytes | None = None
     ignore_changed, ignore_entry = False, None
     try:
@@ -271,7 +313,7 @@ def apply_install(target_arg: str, profile: str, confirm: bool) -> tuple[dict[st
                             "pre_sha256": None, "post_sha256": hash_bytes(appended)}
         make_parents(target, state, dirs)
         manifest = {"schema_version": 1, "kit_version": load_json(KIT_ROOT / "catalog/skills.json")["kit_version"],
-                    "profile": profile, "created_dirs": list(dict.fromkeys(dirs)),
+                    "profile": profile, "agents": report["agents"], "created_dirs": list(dict.fromkeys(dirs)),
                     "files": [{"path": relpath(item["path"], target), "sha256": item["sha256"]} for item in owned],
                     "gitignore": ignore_entry}
         write_manifest(manifest_path, manifest)
@@ -394,15 +436,17 @@ def main() -> int:
     doctor_parser = commands.add_parser("doctor"); doctor_parser.add_argument("--json", action="store_true", dest="as_json")
     for name in ("plan", "apply", "rollback"):
         sub = commands.add_parser(name); sub.add_argument("--target", required=True)
-        if name != "rollback": sub.add_argument("--profile", required=True)
+        if name != "rollback":
+            sub.add_argument("--profile", required=True)
+            sub.add_argument("--agent", default=AGENTS[0], help="Agent name, comma-separated names, or all.")
         if name in ("apply", "rollback"): sub.add_argument("--confirm", action="store_true")
         sub.add_argument("--json", action="store_true", dest="as_json")
     args = None
     try:
         args = parser.parse_args()
         if args.command == "doctor": data, code = doctor()
-        elif args.command == "plan": data, code = plan(args.target, args.profile)
-        elif args.command == "apply": data, code = apply_install(args.target, args.profile, args.confirm)
+        elif args.command == "plan": data, code = plan(args.target, args.profile, args.agent)
+        elif args.command == "apply": data, code = apply_install(args.target, args.profile, args.confirm, args.agent)
         else: data, code = rollback_install(args.target, args.confirm)
         print_result(data, args.as_json); return code
     except (UsageError, ValueError, OSError) as exc:
