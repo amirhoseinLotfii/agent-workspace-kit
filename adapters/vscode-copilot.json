@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "harness": "vscode-copilot",
+  "project": {
+    "instructions": "AGENTS.md",
+    "skills_dir": ".github/skills"
+  },
+  "user": {
+    "instructions": null,
+    "skills_dir": "~/.copilot/skills"
+  },
+  "skill_file_name": "SKILL.md",
+  "verified_in_environment": false,
+  "verification_note": "The project and skill paths were checked against the official source pages listed in sources. The official pages do not state the user-level instruction path, so user.instructions stays null. Discovery in a live VS Code/Copilot session was NOT tested on this machine. verified_in_environment stays false until a live test with evidence.",
+  "sources": [
+    "https://code.visualstudio.com/docs/agent-customization/custom-instructions",
+    "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference"
+  ]
+}

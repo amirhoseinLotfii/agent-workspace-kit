@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "harness": "codex",
+  "project": {
+    "instructions": "AGENTS.md",
+    "skills_dir": ".agents/skills"
+  },
+  "user": {
+    "instructions": "~/.codex/AGENTS.md",
+    "skills_dir": "~/.agents/skills"
+  },
+  "skill_file_name": "SKILL.md",
+  "verified_in_environment": false,
+  "verification_note": "The project and user instruction and skill paths were checked against the official source pages listed in sources. Discovery in a live Codex session was NOT tested on this machine. verified_in_environment stays false until a live test with evidence.",
+  "sources": [
+    "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+    "https://learn.chatgpt.com/docs/build-skills"
+  ]
+}

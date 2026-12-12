@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "category": "planning",
+      "origin": "authored",
+      "harnesses": [
+        "claude-code"
+      ],
+      "id": "project-kickoff",
+      "risk": "low",
+      "name": "project-kickoff",
+      "license": "project-local",
+      "path": "skills/project-kickoff",
+      "source": "this repository",
+      "requires": [],
+      "description": "Use at the start of a new or adopted project to inspect the repo, record assumptions, define scope and acceptance criteria before any implementation."
+    }
+  ],
+  "kit_version": "0.1.0"
+}

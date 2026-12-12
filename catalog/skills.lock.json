@@ -1,0 +1,14 @@
+{
+  "skills": [
+    {
+      "id": "project-kickoff",
+      "files": [
+        {
+          "path": "skills/project-kickoff/SKILL.md",
+          "sha256": "fe7c4d04c4525d796a48e3ab6c97a968265a1df5a4f12b7b62ec654a4882989f"
+        }
+      ]
+    }
+  ],
+  "schema_version": 1
+}

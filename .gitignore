@@ -1,0 +1,19 @@
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor folders
+.vscode/
+.idea/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Local kit state
+.agent-kit-state/
+
+# Local environment and settings
+.env
+*.local.json

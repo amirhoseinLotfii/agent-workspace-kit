@@ -1,0 +1,19 @@
+{
+  "verified_in_environment": false,
+  "schema_version": 1,
+  "user": {
+    "skills_dir": "~/.claude/skills",
+    "instructions": "~/.claude/CLAUDE.md"
+  },
+  "project": {
+    "skills_dir": ".claude/skills",
+    "instructions": "CLAUDE.md"
+  },
+  "skill_file_name": "SKILL.md",
+  "sources": [
+    "https://code.claude.com/docs/en/memory",
+    "https://code.claude.com/docs/en/skills"
+  ],
+  "harness": "claude-code",
+  "verification_note": "The project and user instruction and skill paths were checked against the official source pages listed in sources. The Claude Code CLI was not available on this machine. Discovery in a live Claude Code session was NOT tested on this machine. verified_in_environment stays false until a live test with evidence."
+}
